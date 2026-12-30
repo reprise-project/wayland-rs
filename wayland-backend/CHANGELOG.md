@@ -3,6 +3,9 @@
 ## Unreleased
 
 #### Bugfixes
+- server/rs: Read each client's socket once per dispatch, so that a client that never
+  stops sending cannot keep the server in `dispatch_all_clients`
+  * Matches `server/sys`
 - server/rs: Post a protocol error for a null string in an argument that does not
   allow it, instead of panicking
   * Matches `server/sys`

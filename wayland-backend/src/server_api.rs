@@ -582,7 +582,9 @@ impl<D> Backend<D> {
         self.backend.poll_fd()
     }
 
-    /// Dispatches all pending messages from the specified client.
+    /// Reads the specified client's socket once and dispatches the messages it brought.
+    ///
+    /// The file descriptor of [`Backend::poll_fd()`] stays readable while more is waiting.
     ///
     /// This method will not block if there are no pending messages.
     ///
@@ -604,7 +606,9 @@ impl<D> Backend<D> {
         self.backend.dispatch_client(data, client_id.id)
     }
 
-    /// Dispatches all pending messages from all clients.
+    /// Reads the socket of each client once and dispatches the messages they brought.
+    ///
+    /// The file descriptor of [`Backend::poll_fd`] stays readable while more is waiting.
     ///
     /// This method will not block if there are no pending messages.
     ///

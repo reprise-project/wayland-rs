@@ -1,6 +1,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::*;
+use crate::core_interfaces::WL_REGISTRY_INTERFACE;
 struct SyncData(AtomicBool);
 
 impl client_rs::ObjectData for SyncData {
@@ -128,3 +129,61 @@ expand_test!(panic test_bad_signature, {
     // and the sync object should be dead
     assert!(client.get_data(sync_id).is_err());
 });
+
+struct Gone(AtomicBool);
+
+impl server_rs::ClientData for Gone {
+    fn disconnected(&self, _: server_rs::ClientId, _: server_rs::DisconnectReason) {
+        self.0.store(true, Ordering::SeqCst);
+    }
+}
+
+#[test]
+fn a_busy_client_leaves_room_for_the_next_one() {
+    const ASKED: usize = 1000;
+    let mut server = server_rs::Backend::new().unwrap();
+    let connect = || {
+        let (tx, rx) = std::os::unix::net::UnixStream::pair().unwrap();
+        let gone = Arc::new(Gone(AtomicBool::new(false)));
+        server.handle().insert_client(rx, gone.clone()).unwrap();
+        (client_rs::Backend::connect(tx).unwrap(), gone)
+    };
+    let heard = Arc::new(SyncData(AtomicBool::new(false)));
+    let ask = |client: &client_rs::Backend, opcode, interface| {
+        client
+            .send_request(
+                message!(
+                    client.display_id(),
+                    opcode,
+                    [Argument::NewId(client_rs::ObjectId::null())]
+                ),
+                Some(heard.clone()),
+                Some((interface, 1)),
+            )
+            .unwrap();
+    };
+    let (busy, busy_gone) = connect();
+    let (next, _) = connect();
+    // With no global, nobody answers a wl_display.get_registry.
+    for _ in 0..ASKED {
+        ask(&busy, 1, &WL_REGISTRY_INTERFACE);
+    }
+    ask(&next, 0, &interfaces::WL_CALLBACK_INTERFACE);
+    busy.flush().unwrap();
+    next.flush().unwrap();
+
+    let mut handled = server.dispatch_all_clients(&mut ()).unwrap();
+    assert!((2..ASKED).contains(&handled), "{handled} at once");
+    server.flush(None).unwrap();
+    next.prepare_read().unwrap().read().unwrap();
+    assert!(heard.0.load(Ordering::SeqCst));
+
+    // What a client sent before it hung up is still handled.
+    drop(busy);
+    while readable(&server) {
+        assert!(!busy_gone.0.load(Ordering::SeqCst), "gone after {handled}");
+        handled += server.dispatch_all_clients(&mut ()).unwrap();
+    }
+    assert_eq!(handled, ASKED + 1);
+    assert!(busy_gone.0.load(Ordering::SeqCst));
+}

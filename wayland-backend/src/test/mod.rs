@@ -55,6 +55,13 @@ mod interfaces {
     );
 }
 
+/// Whether the event loop would call `server` again.
+fn readable(server: &server_rs::Backend<()>) -> bool {
+    let fd = server.poll_fd();
+    let mut fds = [rustix::event::PollFd::new(&fd, rustix::event::PollFlags::IN)];
+    rustix::event::poll(&mut fds, Some(&rustix::event::Timespec::default())).unwrap() > 0
+}
+
 mod destroy_object;
 mod destructors;
 mod many_args;

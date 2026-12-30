@@ -343,9 +343,11 @@ impl<D> Client<D> {
         })
     }
 
+    /// Reads from the socket only while `may_read` is set, and clears it then.
     #[allow(clippy::type_complexity)]
     pub(crate) fn next_request(
         &mut self,
+        may_read: &mut bool,
     ) -> std::io::Result<(Message<u32, OwnedFd>, Object<Data<D>>)> {
         if self.killed {
             return Err(rustix::io::Errno::PIPE.into());
@@ -360,6 +362,9 @@ impl<D> Client<D> {
                 Ok(msg) => msg,
                 Err(MessageParseError::MissingData) | Err(MessageParseError::MissingFD) => {
                     // need to read more data
+                    if !std::mem::take(may_read) {
+                        return Err(rustix::io::Errno::WOULDBLOCK.into());
+                    }
                     if let Err(e) = self.socket.fill_incoming_buffers() {
                         if e.kind() != std::io::ErrorKind::WouldBlock {
                             self.kill(DisconnectReason::ConnectionClosed);
