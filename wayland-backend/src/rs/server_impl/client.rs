@@ -375,14 +375,31 @@ impl<D> Client<D> {
             };
 
             let obj = self.map.find(msg.sender_id).unwrap();
+            let message_desc = obj.interface.requests.get(msg.opcode as usize).unwrap();
 
             if self.debug {
                 debug::print_dispatched_message(
                     obj.interface.name,
                     msg.sender_id,
-                    obj.interface.requests.get(msg.opcode as usize).unwrap().name,
+                    message_desc.name,
                     &msg.args,
                 );
+            }
+
+            // Parsing the message does not check strings for `AllowNull`
+            let null_string = message_desc.signature.iter().zip(&msg.args).any(|types| {
+                matches!(types, (ArgumentType::Str(AllowNull::No), Argument::Str(None)))
+            });
+            if null_string {
+                self.post_display_error(
+                    DisplayError::InvalidMethod,
+                    CString::new(format!(
+                        "Invalid null string in request {}.{}.",
+                        obj.interface.name, message_desc.name,
+                    ))
+                    .unwrap(),
+                );
+                return Err(rustix::io::Errno::PROTO.into());
             }
 
             return Ok((msg, obj));

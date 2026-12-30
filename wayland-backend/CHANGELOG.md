@@ -1,5 +1,12 @@
 # CHANGELOG: wayland-backend
 
+## Unreleased
+
+#### Bugfixes
+- server/rs: Post a protocol error for a null string in an argument that does not
+  allow it, instead of panicking
+  * Matches `server/sys`
+
 ## 0.3.17 -- 2026-08-14
 
 Backport from `master`.

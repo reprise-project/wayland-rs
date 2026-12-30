@@ -1,5 +1,6 @@
 use std::{
     ffi::CString,
+    os::fd::AsRawFd,
     sync::{Arc, Mutex},
 };
 
@@ -319,6 +320,79 @@ expand_test!(protocol_error_in_request_without_object_init, {
 
     // the server should not panic, and gracefull accept that the user did not provide any object data for
     // the already destroyed object
+});
+
+expand_test!(null_string_not_allowed, {
+    let dev_null = std::fs::File::open("/dev/null").unwrap();
+    let interface_name = CString::new(interfaces::TEST_GLOBAL_INTERFACE.name).unwrap();
+    let bind = |name| Message {
+        sender_id: 2,
+        opcode: 0,
+        args: smallvec::smallvec![
+            Argument::Uint(1),
+            Argument::Str(name),
+            Argument::Uint(1),
+            Argument::NewId(3),
+        ],
+    };
+    let many_args = Message {
+        sender_id: 3,
+        opcode: 0,
+        args: smallvec::smallvec![
+            Argument::Uint(1),
+            Argument::Int(1),
+            Argument::Fixed(1),
+            Argument::Array(Box::default()),
+            Argument::Str(None),
+            Argument::Fd(dev_null.as_raw_fd()),
+        ],
+    };
+
+    // The backend handles `wl_registry.bind` itself, and gives other requests to the user code
+    for requests in [vec![bind(None)], vec![bind(Some(Box::new(interface_name))), many_args]] {
+        let (tx, rx) = std::os::unix::net::UnixStream::pair().unwrap();
+        let mut server = server_backend::Backend::new().unwrap();
+        let _client_id = server.handle().insert_client(rx, Arc::new(())).unwrap();
+        server.handle().create_global(
+            &interfaces::TEST_GLOBAL_INTERFACE,
+            1,
+            Arc::new(ProtocolErrorServerData),
+        );
+
+        let mut socket = BufferedSocket::new(Socket::from(tx), Some(DEFAULT_MAX_BUFFER_SIZE));
+        socket
+            .write_message(&Message {
+                sender_id: 1,
+                opcode: 1,
+                args: smallvec::smallvec![Argument::NewId(2)],
+            })
+            .unwrap();
+        for request in &requests {
+            socket.write_message(request).unwrap();
+        }
+        socket.flush().unwrap();
+
+        server.dispatch_all_clients(&mut ()).unwrap();
+        server.flush(None).unwrap();
+
+        socket.fill_incoming_buffers().unwrap();
+        let mut next_event = || {
+            socket
+                .read_one_message(|id, opcode| {
+                    let interface = match id {
+                        1 => &interfaces::WL_DISPLAY_INTERFACE,
+                        _ => &interfaces::WL_REGISTRY_INTERFACE,
+                    };
+                    Some(interface.events[opcode as usize].signature)
+                })
+                .unwrap()
+        };
+        assert_eq!(next_event().sender_id, 2); // wl_registry.global
+        let error = next_event();
+        assert_eq!((error.sender_id, error.opcode), (1, 0));
+        // wl_display.error(wl_display, invalid_method, ..)
+        assert!(matches!(error.args[..], [Argument::Object(1), Argument::Uint(1), _]));
+    }
 });
 
 expand_test!(protocol_version_check, {
